@@ -120,7 +120,9 @@ static psa_status_t cc3xx_internal_aes_setup(
             break;
 #endif
         default:
-            return PSA_ERROR_INVALID_ARGUMENT;
+            // Needs to return not supported in order to allow SW fallback
+            // for AES-CFB and AES-OFB
+            return PSA_ERROR_NOT_SUPPORTED;
         }
     }
 

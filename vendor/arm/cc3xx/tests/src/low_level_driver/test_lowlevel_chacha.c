@@ -138,11 +138,13 @@ int chacha_test_lowlevel_verify_negative(struct chacha_test_data_t *data)
     uint32_t plaintext[CC3XX_TEST_CHACHA_PLAINTEXT_MAX_LEN / sizeof(uint32_t)] = {0};
     uint32_t auth_data[CC3XX_TEST_CHACHA_PLAINTEXT_MAX_LEN / sizeof(uint32_t)] = {0};
     uint32_t ciphertext[CC3XX_TEST_CHACHA_PLAINTEXT_MAX_LEN / sizeof(uint32_t)] = {0};
+    uint32_t tag[CC3XX_TEST_CHACHA_TAG_MAX_LEN / sizeof(uint32_t)] = {0};
     cc3xx_err_t err;
     int rc;
 
     memcpy(ciphertext, data->ciphertext, sizeof(data->ciphertext));
     memcpy(auth_data, data->auth_data, sizeof(data->auth_data));
+    memcpy(tag, data->tag, sizeof(data->tag));
 
     err = cc3xx_lowlevel_chacha20_init(CC3XX_CHACHA_DIRECTION_DECRYPT,
                         CC3XX_CHACHA_MODE_CHACHA_POLY1305,
@@ -150,7 +152,15 @@ int chacha_test_lowlevel_verify_negative(struct chacha_test_data_t *data)
                         data->iv_len);
     cc3xx_test_assert(err == CC3XX_ERR_SUCCESS);
 
-    auth_data[0] ^= 0xFF;
+    // If auth_data is not used, we corrupt the tag instead.
+    if (data->auth_data_len != 0)
+    {
+        auth_data[0] ^= 0xFF;
+    }
+    else
+    {
+        tag[0] ^= 0xFF;
+    }
 
     cc3xx_lowlevel_chacha20_set_output_buffer((uint8_t *)plaintext, sizeof(plaintext));
 
@@ -158,7 +168,7 @@ int chacha_test_lowlevel_verify_negative(struct chacha_test_data_t *data)
 
     cc3xx_lowlevel_chacha20_update(data->ciphertext, data->ciphertext_len);
 
-    err = cc3xx_lowlevel_chacha20_finish((uint32_t *)data->tag, NULL);
+    err = cc3xx_lowlevel_chacha20_finish((uint32_t *)tag, NULL);
     cc3xx_test_assert(err == CC3XX_ERR_INVALID_TAG);
 
     cc3xx_test_assert(memcmp(plaintext, data->plaintext,

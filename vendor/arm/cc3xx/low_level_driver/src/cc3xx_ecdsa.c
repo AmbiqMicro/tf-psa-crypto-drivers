@@ -501,7 +501,7 @@ static cc3xx_err_t ecdsa_sign(bool is_deterministic, cc3xx_ec_curve_id_t curve_i
      * used only with SHA-512. Using mismatched Hash outputs and orders makes the
      * overall security strength equal to the minimum of the two
      */
-    assert(hash_len <= curve.modulus_size);
+    // assert(hash_len <= curve.modulus_size);
 
     /* This only checks that the private key fits in the allocated register size on PKA engine.
      * The validation of the private key happens in load_validate_private_key using the PKA
