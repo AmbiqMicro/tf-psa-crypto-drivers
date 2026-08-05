@@ -27,14 +27,23 @@ void dpa_copy_test(struct test_result_t *ret)
 
     uint32_t src[MAX_WORD_COUNT_COPY];
     uint32_t dst[MAX_WORD_COUNT_COPY];
+
+#ifndef CC3XX_CONFIG_DPA_MITIGATIONS_ENABLE
+    TEST_LOG("CC3XX_CONFIG_DPA_MITIGATIONS_ENABLE is disabled, will do regular copy\n");
     size_t test_sizes[] = {1, 32, 33, 100, 256, MAX_WORD_COUNT_COPY};
+#else
+    // The random permutation used is of uint8_t size, so the DPA
+    // hardened copy will not support a size of more than 255
+    size_t test_sizes[] = {1, 32, 33, 100, 256};
+#endif
 
     /* Fill src with random words */
     err = cc3xx_lowlevel_rng_get_random((uint8_t *)src, MAX_WORD_COUNT_COPY * 4, CC3XX_RNG_LFSR);
     TEST_ASSERT(err == CC3XX_ERR_SUCCESS, "Random generation failed");
 
     /* Verify src is not all zero */
-    TEST_ASSERT(!!memcmp(src, 0, MAX_WORD_COUNT_COPY * 4), "Source rng is null");
+    uint8_t zero_buf[MAX_WORD_COUNT_COPY * 4] = {0};
+    TEST_ASSERT(!!memcmp(src, zero_buf, sizeof (zero_buf)), "Source rng is null");
 
     for(idx = 0; idx < ARRAY_SIZE(test_sizes); idx++) {
         size_t word_count = test_sizes[idx];

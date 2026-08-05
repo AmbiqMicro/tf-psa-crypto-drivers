@@ -896,7 +896,7 @@ psa_status_t cc3xx_aead_verify(
     uint32_t local_tag[16 / sizeof(uint32_t)];
 
     CC3XX_ASSERT(operation != NULL);
-    CC3XX_ASSERT(!plaintext_size == !plaintext);
+    CC3XX_ASSERT(!plaintext_size || !plaintext);
     CC3XX_ASSERT(plaintext_length != NULL);
     CC3XX_ASSERT(tag != NULL);
     CC3XX_ASSERT(tag_size <= 16);
