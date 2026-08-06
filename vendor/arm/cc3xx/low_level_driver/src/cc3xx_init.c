@@ -12,6 +12,7 @@
 #include "cc3xx_engine_state.h"
 #include "cc3xx_entropy.h"
 #include <assert.h>
+#include <inttypes.h>
 #include "cc3xx_rng.h"
 #ifdef CC3XX_CONFIG_PERSISTENT_CONTEXT_HEADER
 #include CC3XX_CONFIG_PERSISTENT_CONTEXT_HEADER
@@ -20,11 +21,11 @@
 #include "tfm_utils.h"
 
 
-#define CC3XX_INIT_LOG_FMT        \
-    "[CC3XX] Init OK PIDR0: 0x%x" \
-    CC3XX_INIT_LOG_LCS_FMT        \
-    CC3XX_INIT_LOG_SECDBG_FMT     \
-    CC3XX_INIT_LOG_GPPC_FMT       \
+#define CC3XX_INIT_LOG_FMT               \
+    "[CC3XX] Init OK PIDR0: 0x%" PRIx32  \
+    CC3XX_INIT_LOG_LCS_FMT               \
+    CC3XX_INIT_LOG_SECDBG_FMT            \
+    CC3XX_INIT_LOG_GPPC_FMT              \
     "\r\n"
 
 #ifdef CC3XX_CONFIG_LCS_LOG_ENABLE
@@ -36,7 +37,7 @@
 #endif /* CC3XX_CONFIG_LCS_LOG_ENABLE */
 
 #ifdef CC3XX_CONFIG_SECURE_DEBUG_RESET_LOG_ENABLE
-#define CC3XX_INIT_LOG_SECDBG_FMT ", Secure debug reset: %u"
+#define CC3XX_INIT_LOG_SECDBG_FMT ", Secure debug reset: %" PRIu32
 #define CC3XX_INIT_LOG_SECDBG_ARG , (P_CC3XX->ao.ao_cc_sec_debug_reset & 0x1)
 #else
 #define CC3XX_INIT_LOG_SECDBG_FMT
@@ -44,7 +45,7 @@
 #endif /* CC3XX_CONFIG_SECURE_DEBUG_RESET_LOG_ENABLE */
 
 #ifdef CC3XX_CONFIG_GPPC_LOG_ENABLE
-#define CC3XX_INIT_LOG_GPPC_FMT ", TCI: %u, PCI: %u"
+#define CC3XX_INIT_LOG_GPPC_FMT ", TCI: %" PRIu32 ", PCI: %" PRIu32
 #define CC3XX_INIT_LOG_GPPC_ARG \
     , ((P_CC3XX->ao.ao_cc_gppc >> 8) & 0x1) \
     , ((P_CC3XX->ao.ao_cc_gppc >> 9) & 0x1)

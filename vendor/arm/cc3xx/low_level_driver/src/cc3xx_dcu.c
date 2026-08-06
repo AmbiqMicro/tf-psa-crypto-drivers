@@ -12,6 +12,7 @@
 #endif
 
 #include <assert.h>
+#include <inttypes.h>
 #include <string.h>
 
 #include "cc3xx_dcu.h"
@@ -30,7 +31,8 @@ static cc3xx_err_t check_dcu_icv_restriction_mask(const uint32_t *val)
 {
     size_t idx;
 
-    CC3XX_INFO("icv_dcu_restriction_mask: 0x%08x_%08x_%08x_%08x\r\n",
+    CC3XX_INFO("icv_dcu_restriction_mask: 0x%08" PRIx32 "_%08" PRIx32
+               "_%08" PRIx32 "_%08" PRIx32 "\r\n",
                P_CC3XX->ao.ao_icv_dcu_restriction_mask[0],
                P_CC3XX->ao.ao_icv_dcu_restriction_mask[1],
                P_CC3XX->ao.ao_icv_dcu_restriction_mask[2],
@@ -57,7 +59,8 @@ static cc3xx_err_t check_dcu_permanent_disable_mask(const uint32_t *val)
 {
     size_t idx;
 
-    CC3XX_INFO("permanent_disable_mask: 0x%08x_%08x_%08x_%08x\r\n",
+    CC3XX_INFO("permanent_disable_mask: 0x%08" PRIx32 "_%08" PRIx32
+               "_%08" PRIx32 "_%08" PRIx32 "\r\n",
                P_CC3XX->ao.ao_permanent_disable_mask[0],
                P_CC3XX->ao.ao_permanent_disable_mask[1],
                P_CC3XX->ao.ao_permanent_disable_mask[2],
@@ -84,13 +87,15 @@ static cc3xx_err_t check_dcu_locks(const uint32_t *val)
     size_t idx;
     uint32_t dcu_has_to_change;
 
-    CC3XX_INFO("Current host_dcu_en: 0x%08x_%08x_%08x_%08x\r\n",
+    CC3XX_INFO("Current host_dcu_en: 0x%08" PRIx32 "_%08" PRIx32
+               "_%08" PRIx32 "_%08" PRIx32 "\r\n",
                P_CC3XX->ao.host_dcu_en[0],
                P_CC3XX->ao.host_dcu_en[1],
                P_CC3XX->ao.host_dcu_en[2],
                P_CC3XX->ao.host_dcu_en[3]);
 
-    CC3XX_INFO("host_dcu_lock: 0x%08x_%08x_%08x_%08x\r\n",
+    CC3XX_INFO("host_dcu_lock: 0x%08" PRIx32 "_%08" PRIx32
+               "_%08" PRIx32 "_%08" PRIx32 "\r\n",
                P_CC3XX->ao.host_dcu_lock[0],
                P_CC3XX->ao.host_dcu_lock[1],
                P_CC3XX->ao.host_dcu_lock[2],
@@ -177,7 +182,8 @@ cc3xx_err_t cc3xx_dcu_set_enabled(const uint8_t *permissions_mask, size_t len)
         dcu_en_requested[idx] = *((uint32_t *)(permissions_mask + (idx*sizeof(uint32_t))));
     }
 
-    CC3XX_INFO("Requested host_dcu_en: 0x%08x_%08x_%08x_%08x\r\n",
+    CC3XX_INFO("Requested host_dcu_en: 0x%08" PRIx32 "_%08" PRIx32
+               "_%08" PRIx32 "_%08" PRIx32 "\r\n",
                dcu_en_requested[0],
                dcu_en_requested[1],
                dcu_en_requested[2],
