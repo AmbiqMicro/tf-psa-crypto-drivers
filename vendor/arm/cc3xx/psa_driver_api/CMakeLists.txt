@@ -24,12 +24,16 @@ target_sources(${CC3XX_PSA_TARGET_NAME}
         src/cc3xx_psa_key_agreement.c
         src/cc3xx_internal_cipher.c
         src/cc3xx_misc.c
+        # RSA on the PKA engine, an Ambiq extension to the driver
+        ${CMAKE_CURRENT_SOURCE_DIR}/../ambiq/ambiq_cc3xx_rsa.c
+        ${CMAKE_CURRENT_SOURCE_DIR}/../ambiq/ambiq_cc3xx_psa_rsa.c
 )
 
 target_include_directories(${CC3XX_PSA_TARGET_NAME}
     PUBLIC
         ${CMAKE_CURRENT_SOURCE_DIR}
         include
+        ${CMAKE_CURRENT_SOURCE_DIR}/../ambiq
         ${CMAKE_SOURCE_DIR}/interface/include/
 
 )

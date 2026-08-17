@@ -22,6 +22,8 @@
 #include "cc3xx_ecdsa.h"
 #include "cc3xx_ec_curve_data.h"
 
+#include "ambiq_cc3xx_psa_rsa.h"
+
 /* ToDo: This needs to be sorted out at TF-M level
  * To be able to include the PSA style configuration
  */
@@ -218,6 +220,61 @@ static psa_status_t ecdsa_verify(const psa_key_attributes_t *attributes, cc3xx_e
 }
 #endif /* PSA_WANT_ALG_ECDSA && PSA_WANT_KEY_TYPE_ECC_PUBLIC_KEY */
 
+#if defined(PSA_WANT_KEY_TYPE_RSA_KEY_PAIR_BASIC) || \
+    defined(PSA_WANT_KEY_TYPE_RSA_PUBLIC_KEY)
+/**
+ * @brief Wrapper function around the CryptoCell-312 runtime to verify with RSA
+ *        PKCS#1 v1.5 or PSS
+ *
+ * @param[in] attributes     Attributes of the key, required in case of public key export
+ * @param[in] key            Buffer containing the key
+ * @param[in] key_length     Size in bytes of the \a key buffer
+ * @param[in] input          Buffer containing the input
+ * @param[in] input_length   Size in bytes of the \a input
+ * @param[in] sig            Buffer containing the signature to be verified
+ * @param[in] sig_length     Size in bytes of the \a sig buffer
+ * @param[in] is_input_hash  Boolean indicating if input is hash
+ * @param[in] alg            RSA algorithm
+ *
+ * @return psa_status_t
+ */
+static psa_status_t rsa_verify(const psa_key_attributes_t *attributes,
+                               const uint8_t *key, size_t key_length,
+                               const uint8_t *input, size_t input_length,
+                               const uint8_t *sig, size_t sig_length,
+                               bool is_input_hash, psa_algorithm_t alg)
+{
+    psa_status_t status;
+
+    if (is_input_hash) {
+        return ambiq_cc3xx_rsa_verify_hash(attributes, key, key_length, alg,
+                                           input, input_length,
+                                           sig, sig_length);
+    }
+
+    const psa_algorithm_t hash_alg = PSA_ALG_SIGN_GET_HASH(alg);
+
+    /* A hashless algorithm, i.e. PSA_ALG_RSA_PKCS1V15_SIGN_RAW, has no message
+     * form, so there is nothing to hash here. */
+    if (hash_alg == 0 || hash_alg == PSA_ALG_ANY_HASH) {
+        return PSA_ERROR_INVALID_ARGUMENT;
+    }
+
+    uint8_t hash[PSA_HASH_MAX_SIZE];
+    size_t hash_length;
+
+    status = cc3xx_hash_compute(hash_alg, input, input_length,
+                                hash, sizeof(hash), &hash_length);
+    if (status != PSA_SUCCESS) {
+        return status;
+    }
+
+    return ambiq_cc3xx_rsa_verify_hash(attributes, key, key_length, alg,
+                                       hash, hash_length,
+                                       sig, sig_length);
+}
+#endif /* PSA_WANT_KEY_TYPE_RSA_KEY_PAIR_BASIC || PSA_WANT_KEY_TYPE_RSA_PUBLIC_KEY */
+
 /** @defgroup psa_asym_sign PSA driver entry points for asymmetric sign/verify
  *
  *  Entry points for asymmetric message signing and signature verification as
@@ -335,7 +392,11 @@ psa_status_t cc3xx_verify_hash(const psa_key_attributes_t *attributes,
 #if defined(PSA_WANT_KEY_TYPE_RSA_KEY_PAIR_BASIC) || defined(PSA_WANT_KEY_TYPE_RSA_PUBLIC_KEY)
     if (PSA_KEY_TYPE_IS_RSA(key_type)) {
 
-        return PSA_ERROR_NOT_SUPPORTED;
+        return rsa_verify(attributes,
+                          key, key_length,
+                          hash, hash_length,
+                          signature, signature_length,
+                          true, alg);
 
     } else
 #endif /* PSA_WANT_KEY_TYPE_RSA_KEY_PAIR_BASIC || PSA_WANT_KEY_TYPE_RSA_PUBLIC_KEY */
@@ -440,13 +501,17 @@ psa_status_t cc3xx_verify_message(const psa_key_attributes_t *attributes,
                     false, hash_alg);
     } else
 #endif /* PSA_WANT_KEY_TYPE_ECC_KEY_PAIR_BASIC */
-#if defined(PSA_WANT_KEY_TYPE_RSA_KEY_PAIR_BASIC)
+#if defined(PSA_WANT_KEY_TYPE_RSA_KEY_PAIR_BASIC) || defined(PSA_WANT_KEY_TYPE_RSA_PUBLIC_KEY)
     if (PSA_KEY_TYPE_IS_RSA(key_type)) {
 
-        return PSA_ERROR_NOT_SUPPORTED;
+        return rsa_verify(attributes,
+                          key, key_length,
+                          input, input_length,
+                          signature, signature_length,
+                          false, alg);
 
     } else
-#endif /* PSA_WANT_KEY_TYPE_RSA_KEY_PAIR_BASIC */
+#endif /* PSA_WANT_KEY_TYPE_RSA_KEY_PAIR_BASIC || PSA_WANT_KEY_TYPE_RSA_PUBLIC_KEY */
     {
         (void)key_type;
         (void)key_bits;
