@@ -3548,13 +3548,15 @@ int cc3xx_test_sign_verify(cc3xx_ecdsa_validate_test_data_t *data)
                              sig_r, sig_r_size,
                              sig_s, sig_s_size);
     uint32_t cyccnt_end_2 = get_cycle_count();
-    TEST_LOG("%s (%s%s) verify: %d cycles\r\n", curve_name, hash_name,
 #ifdef CC3XX_CONFIG_EC_SHAMIR_TRICK_ENABLE
+    TEST_LOG("%s (%s%s) verify: %d cycles\r\n", curve_name, hash_name,
                                               ", shamir",
-#else
-                                              "",
-#endif
                                             cyccnt_end_2 - cyccnt_start_2);
+#else
+    TEST_LOG("%s (%s%s) verify: %d cycles\r\n", curve_name, hash_name,
+                                              "",
+                                            cyccnt_end_2 - cyccnt_start_2);
+#endif
 
     cc3xx_test_assert(err == CC3XX_ERR_SUCCESS);
 

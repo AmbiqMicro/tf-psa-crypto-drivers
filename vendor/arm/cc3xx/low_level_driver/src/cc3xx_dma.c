@@ -293,6 +293,7 @@ cc3xx_err_t cc3xx_lowlevel_dma_buffered_input_data(const void* buf, size_t lengt
         dma_state.block_buf_size - dma_state.block_buf_size_in_use;
     size_t data_to_process_length = 0;
     size_t dma_input_length = 0;
+    const uint8_t *input = buf;
 
     if (write_output && validate_out) {
         if (length > dma_state.output_size) {
@@ -314,10 +315,10 @@ cc3xx_err_t cc3xx_lowlevel_dma_buffered_input_data(const void* buf, size_t lengt
         } else if (block_buf_size_free != 0) {
             data_to_process_length =
                 length < block_buf_size_free ? length : block_buf_size_free;
-            memcpy(dma_state.block_buf + dma_state.block_buf_size_in_use, buf,
+            memcpy(dma_state.block_buf + dma_state.block_buf_size_in_use, input,
                    data_to_process_length);
             dma_state.block_buf_size_in_use += data_to_process_length;
-            buf += data_to_process_length;
+            input += data_to_process_length;
             length -= data_to_process_length;
         }
     }
@@ -340,17 +341,17 @@ cc3xx_err_t cc3xx_lowlevel_dma_buffered_input_data(const void* buf, size_t lengt
     while (data_to_process_length > 0) {
         dma_input_length = data_to_process_length < 0x10000 ? data_to_process_length
                                                             : 0x10000 - dma_state.block_buf_size;
-        trigger_dma(buf, dma_input_length);
+        trigger_dma(input, dma_input_length);
         data_to_process_length -= dma_input_length;
         length -= dma_input_length;
-        buf += dma_input_length;
+        input += dma_input_length;
     }
 
     /* Write the remaining data into the block buffer. The previous flush means
      * the buffer is empty, and we have less than a block of input data left, so
      * this can't overflow.
      */
-    memcpy(dma_state.block_buf, buf, length);
+    memcpy(dma_state.block_buf, input, length);
     dma_state.block_buf_size_in_use += length;
 
     return CC3XX_ERR_SUCCESS;

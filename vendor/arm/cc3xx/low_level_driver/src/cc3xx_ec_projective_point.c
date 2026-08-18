@@ -61,7 +61,7 @@ void cc3xx_lowlevel_ec_affine_to_jacobian_with_random_z(const cc3xx_ec_curve_t *
                                                         const cc3xx_ec_point_projective *res)
 {
 #ifndef CC3XX_CONFIG_DPA_MITIGATIONS_ENABLE
-    return cc3xx_lowlevel_ec_affine_to_jacobian(curve, p, res);
+    cc3xx_lowlevel_ec_affine_to_jacobian(curve, p, res);
 #else
     cc3xx_pka_reg_id_t temp = cc3xx_lowlevel_pka_allocate_reg();
 

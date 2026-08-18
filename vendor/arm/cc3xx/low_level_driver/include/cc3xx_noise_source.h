@@ -139,7 +139,7 @@ static inline bool is_context_valid(const struct cc3xx_noise_source_ctx_t *ctx) 
  * @brief Macro to initialise a \ref cc3xx_noise_source_ctx_t with safe *invalid* values on
  *        allocation, i.e. struct cc3xx_noise_source_ctx_t foo = CC3XX_NOISE_SOURCE_CONTEXT_INIT;
  */
-#define CC3XX_NOISE_SOURCE_CONTEXT_INIT ((struct cc3xx_noise_source_ctx_t){0});
+#define CC3XX_NOISE_SOURCE_CONTEXT_INIT {0}
 
 /**
  * @brief                       Initialises the provided context to *default build valid* values.

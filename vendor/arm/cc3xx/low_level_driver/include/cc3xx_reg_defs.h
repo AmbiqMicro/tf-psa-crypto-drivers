@@ -596,7 +596,7 @@ __PACKED_STRUCT __ALIGNED(4) _cc3xx_reg_map_t {
         };
         __IOM uint32_t general_purpose_configuration_flags[1];
         __IOM uint32_t dcu_debug_lock_mask[4];
-        __IOM uint32_t general_purpose_code_data[];
+        __IOM uint32_t general_purpose_code_data[1];
     } otp;
 };
 
