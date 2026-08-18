@@ -103,7 +103,8 @@ static void double_point(const cc3xx_ec_curve_t *curve, const cc3xx_ec_point_pro
     const bool p_is_infinity = cc3xx_lowlevel_ec_projective_point_is_infinity(p);
 
     if (p_is_infinity) {
-        return cc3xx_lowlevel_ec_projective_point_make_infinity(res);
+        cc3xx_lowlevel_ec_projective_point_make_infinity(res);
+        return;
     }
 
     cc3xx_pka_reg_id_t t0 = cc3xx_lowlevel_pka_allocate_reg();
@@ -239,14 +240,16 @@ static void mmadd_points(const cc3xx_ec_curve_t *curve, const cc3xx_ec_point_pro
     if (cc3xx_lowlevel_pka_are_equal(p->x, q->x)) {
         /* Check if P = Q */
         if (cc3xx_lowlevel_pka_are_equal(p->y, q->y)) {
-            return double_point(curve, p, res);
+            double_point(curve, p, res);
+            return;
         }
 
         /* Check if P = -Q */
         cc3xx_lowlevel_pka_mod_neg(p->y, t0);
         if (cc3xx_lowlevel_pka_are_equal(t0, q->y)) {
             cc3xx_lowlevel_pka_free_reg(t0);
-            return cc3xx_lowlevel_ec_projective_point_make_infinity(res);
+            cc3xx_lowlevel_ec_projective_point_make_infinity(res);
+            return;
         }
 
         cc3xx_lowlevel_pka_free_reg(t0);
@@ -347,7 +350,8 @@ static void madd_points(const cc3xx_ec_curve_t *curve, const cc3xx_ec_point_proj
 
     /* if P == 0, P + Q = Q */
     if (p_is_infinity) {
-        return cc3xx_lowlevel_ec_copy_projective_point(q, res);
+        cc3xx_lowlevel_ec_copy_projective_point(q, res);
+        return;
     }
 
     cc3xx_pka_reg_id_t t0 = cc3xx_lowlevel_pka_allocate_reg();
@@ -390,7 +394,8 @@ static void madd_points(const cc3xx_ec_curve_t *curve, const cc3xx_ec_point_proj
             cc3xx_lowlevel_pka_free_reg(t0);
 
             /* If P == Q, P + Q = 2P */
-            return double_point(curve, p, res);
+            double_point(curve, p, res);
+            return;
         }
         /* P == -Q iff U1 == U2 && S1 == -S2*/
         cc3xx_lowlevel_pka_mod_neg(S2, S2);
@@ -401,7 +406,8 @@ static void madd_points(const cc3xx_ec_curve_t *curve, const cc3xx_ec_point_proj
             cc3xx_lowlevel_pka_free_reg(t0);
 
             /* if P == -Q, P + Q = 0, i.e. the infinity point */
-            return cc3xx_lowlevel_ec_projective_point_make_infinity(res);
+            cc3xx_lowlevel_ec_projective_point_make_infinity(res);
+            return;
         }
 
         /**
@@ -500,12 +506,14 @@ static void add_points(const cc3xx_ec_curve_t *curve, const cc3xx_ec_point_proje
 
     /* if P == 0, P + Q = Q */
     if (p_is_infinity) {
-        return cc3xx_lowlevel_ec_copy_projective_point(q, res);
+        cc3xx_lowlevel_ec_copy_projective_point(q, res);
+        return;
     }
 
     /* if Q == 0, P + Q = P */
     if (q_is_infinity) {
-        return cc3xx_lowlevel_ec_copy_projective_point(p, res);
+        cc3xx_lowlevel_ec_copy_projective_point(p, res);
+        return;
     }
 
     cc3xx_pka_reg_id_t t0 = cc3xx_lowlevel_pka_allocate_reg();
@@ -569,7 +577,8 @@ static void add_points(const cc3xx_ec_curve_t *curve, const cc3xx_ec_point_proje
             cc3xx_lowlevel_pka_free_reg(t0);
 
             /* If P == Q, P + Q = 2P */
-            return double_point(curve, p, res);
+            double_point(curve, p, res);
+            return;
         }
         /* P == -Q iff U1 == U2 && S1 == -S2*/
         cc3xx_lowlevel_pka_mod_neg(S2, S2);
@@ -582,7 +591,8 @@ static void add_points(const cc3xx_ec_curve_t *curve, const cc3xx_ec_point_proje
             cc3xx_lowlevel_pka_free_reg(t0);
 
             /* if P == -Q, P + Q = 0, i.e. the infinity point */
-            return cc3xx_lowlevel_ec_projective_point_make_infinity(res);
+            cc3xx_lowlevel_ec_projective_point_make_infinity(res);
+            return;
         }
 
         /**
