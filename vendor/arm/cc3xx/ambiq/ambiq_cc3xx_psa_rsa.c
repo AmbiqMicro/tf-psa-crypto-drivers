@@ -10,6 +10,8 @@
 #include <string.h>
 
 #include "cc3xx_psa_hash.h"
+#include "cc3xx_rng.h"
+#include "cc3xx_stdlib.h"
 
 /*
  * A minimal read-only DER walker is used instead of mbedtls_asn1_*: the driver
@@ -156,6 +158,42 @@ rsa_parse_public_parts(psa_key_type_t type,
     }
 
     return der_read_integer(&seq, e);
+}
+
+/*
+ * Extract n, e and d from a PSA RSA key pair buffer:
+ * RSAPrivateKey ::= SEQUENCE { version, n, e, d, p, q, dP, dQ, qInv }
+ */
+static psa_status_t
+rsa_parse_private_parts(const uint8_t *key_buffer, size_t key_buffer_size,
+                        der_int_t *n, der_int_t *e, der_int_t *d)
+{
+    der_cursor_t cur = { key_buffer, key_buffer + key_buffer_size };
+    der_cursor_t seq;
+    der_int_t version;
+    psa_status_t status;
+
+    status = der_read_tlv(&cur, DER_TAG_SEQUENCE, &seq);
+    if (status != PSA_SUCCESS) {
+        return status;
+    }
+
+    status = der_read_integer(&seq, &version);
+    if (status != PSA_SUCCESS) {
+        return status;
+    }
+
+    status = der_read_integer(&seq, n);
+    if (status != PSA_SUCCESS) {
+        return status;
+    }
+
+    status = der_read_integer(&seq, e);
+    if (status != PSA_SUCCESS) {
+        return status;
+    }
+
+    return der_read_integer(&seq, d);
 }
 
 /* Bit length of a big-endian octet string. */
@@ -512,4 +550,211 @@ ambiq_cc3xx_rsa_verify_hash(const psa_key_attributes_t *attributes,
 
     return emsa_pss_verify(hash_alg, hash_len, any_salt, hash,
                            em + (n.len - em_len), em_len, em_bits);
+}
+
+/*
+ * EMSA-PKCS1-v1_5 encoding (RFC 8017 section 9.2):
+ *   EM = 0x00 || 0x01 || PS || 0x00 || T,  PS = 0xFF..., |PS| >= 8
+ */
+static psa_status_t
+emsa_pkcs1v15_encode(uint8_t *em, size_t em_len,
+                     const uint8_t *prefix, size_t prefix_len,
+                     const uint8_t *h, size_t h_len)
+{
+    size_t t_len = prefix_len + h_len;
+
+    if (em_len < (t_len + 11u)) {
+        return PSA_ERROR_INVALID_ARGUMENT;
+    }
+
+    size_t ps_len = em_len - t_len - 3u;
+
+    em[0] = 0x00u;
+    em[1] = 0x01u;
+    memset(em + 2u, 0xFF, ps_len);
+    em[2u + ps_len] = 0x00u;
+    if (prefix_len > 0u) {
+        memcpy(em + 3u + ps_len, prefix, prefix_len);
+    }
+    memcpy(em + 3u + ps_len + prefix_len, h, h_len);
+
+    return PSA_SUCCESS;
+}
+
+/* EMSA-PSS-ENCODE (RFC 8017 section 9.1.1), salt length = hash length or the
+ * largest the key allows if that is smaller. */
+static psa_status_t
+emsa_pss_encode(psa_algorithm_t hash_alg, size_t hash_len,
+                const uint8_t *m_hash,
+                uint8_t *em, size_t em_len, size_t em_bits)
+{
+    uint8_t db[AMBIQ_CC3XX_RSA_MAX_KEY_BYTES];
+    uint8_t mask[AMBIQ_CC3XX_RSA_MAX_KEY_BYTES];
+    uint8_t mprime[8 + 32 + 32];
+    uint8_t salt[32];
+    uint8_t h[32];
+    size_t h_out_len;
+    psa_status_t status;
+
+    if (em_len < (hash_len + 2u)) {
+        return PSA_ERROR_INVALID_ARGUMENT;
+    }
+
+    size_t salt_len = em_len - hash_len - 2u;
+    if (salt_len > hash_len) {
+        salt_len = hash_len;
+    }
+
+    if (salt_len > 0u) {
+        cc3xx_err_t err = cc3xx_lowlevel_rng_get_random(salt, salt_len,
+                                                        CC3XX_RNG_DRBG);
+        if (err != CC3XX_ERR_SUCCESS) {
+            return PSA_ERROR_INSUFFICIENT_ENTROPY;
+        }
+    }
+
+    /* H = Hash(0x00 * 8 || mHash || salt) */
+    memset(mprime, 0, 8);
+    memcpy(mprime + 8, m_hash, hash_len);
+    memcpy(mprime + 8 + hash_len, salt, salt_len);
+
+    status = cc3xx_hash_compute(hash_alg, mprime, 8u + hash_len + salt_len,
+                                h, sizeof(h), &h_out_len);
+    if (status != PSA_SUCCESS) {
+        return status;
+    }
+
+    /* DB = PS (zeros) || 0x01 || salt */
+    size_t db_len = em_len - hash_len - 1u;
+    size_t ps_len = db_len - salt_len - 1u;
+
+    memset(db, 0, ps_len);
+    db[ps_len] = 0x01u;
+    memcpy(db + ps_len + 1u, salt, salt_len);
+
+    status = mgf1(hash_alg, hash_len, h, hash_len, mask, db_len);
+    if (status != PSA_SUCCESS) {
+        return status;
+    }
+
+    for (size_t i = 0; i < db_len; i++) {
+        em[i] = db[i] ^ mask[i];
+    }
+
+    size_t unused_bits = (8u * em_len) - em_bits;
+    if (unused_bits > 0u) {
+        em[0] &= (uint8_t)(0xFFu >> unused_bits);
+    }
+
+    memcpy(em + db_len, h, hash_len);
+    em[em_len - 1u] = 0xBCu;
+
+    return PSA_SUCCESS;
+}
+
+psa_status_t
+ambiq_cc3xx_rsa_sign_hash(const psa_key_attributes_t *attributes,
+                          const uint8_t *key_buffer, size_t key_buffer_size,
+                          psa_algorithm_t alg,
+                          const uint8_t *hash, size_t hash_length,
+                          uint8_t *signature, size_t signature_size,
+                          size_t *signature_length)
+{
+    der_int_t n, e, d;
+    uint8_t em[AMBIQ_CC3XX_RSA_MAX_KEY_BYTES];
+    psa_status_t status;
+
+    *signature_length = 0;
+
+    if (psa_get_key_type(attributes) != PSA_KEY_TYPE_RSA_KEY_PAIR) {
+        return PSA_ERROR_NOT_SUPPORTED;
+    }
+    if (!PSA_ALG_IS_RSA_PKCS1V15_SIGN(alg) && !PSA_ALG_IS_RSA_PSS(alg)) {
+        return PSA_ERROR_NOT_SUPPORTED;
+    }
+
+    status = rsa_parse_private_parts(key_buffer, key_buffer_size, &n, &e, &d);
+    if (status != PSA_SUCCESS) {
+        return status;
+    }
+
+    if (n.len > AMBIQ_CC3XX_RSA_MAX_KEY_BYTES) {
+        return PSA_ERROR_NOT_SUPPORTED;
+    }
+
+    size_t mod_bits = be_bit_length(n.p, n.len);
+    if (mod_bits < 512u) {
+        return PSA_ERROR_NOT_SUPPORTED;
+    }
+    if (signature_size < n.len) {
+        return PSA_ERROR_BUFFER_TOO_SMALL;
+    }
+
+    memset(em, 0, sizeof(em));
+
+    if (PSA_ALG_IS_RSA_PKCS1V15_SIGN(alg)) {
+        psa_algorithm_t hash_alg = PSA_ALG_SIGN_GET_HASH(alg);
+
+        if (hash_alg == 0u) {
+            status = emsa_pkcs1v15_encode(em, n.len, NULL, 0u, hash, hash_length);
+        } else {
+            const uint8_t *prefix;
+            size_t prefix_len, expected_hash_len;
+
+            status = digestinfo_for_hash(hash_alg, &prefix, &prefix_len,
+                                         &expected_hash_len);
+            if (status != PSA_SUCCESS) {
+                return status;
+            }
+            if (hash_length != expected_hash_len) {
+                return PSA_ERROR_INVALID_ARGUMENT;
+            }
+
+            status = emsa_pkcs1v15_encode(em, n.len, prefix, prefix_len,
+                                          hash, hash_length);
+        }
+    } else {
+        /* PSS. MGF1 runs on the CC312 hash engine: SHA-1/224/256 only. */
+        psa_algorithm_t hash_alg = PSA_ALG_SIGN_GET_HASH(alg);
+        size_t hash_len;
+
+        switch (hash_alg) {
+        case PSA_ALG_SHA_1:   hash_len = 20; break;
+        case PSA_ALG_SHA_224: hash_len = 28; break;
+        case PSA_ALG_SHA_256: hash_len = 32; break;
+        default:
+            return PSA_ERROR_NOT_SUPPORTED;
+        }
+
+        if (hash_length != hash_len) {
+            return PSA_ERROR_INVALID_ARGUMENT;
+        }
+
+        /* emBits = modBits - 1; when emLen < k the leading EM octet is zero. */
+        size_t em_bits = mod_bits - 1u;
+        size_t em_len = (em_bits + 7u) / 8u;
+
+        status = emsa_pss_encode(hash_alg, hash_len, hash,
+                                 em + (n.len - em_len), em_len, em_bits);
+    }
+
+    if (status != PSA_SUCCESS) {
+        return status;
+    }
+
+    /* RSASP1: s = m^d mod n, on the PKA. */
+    cc3xx_err_t err = ambiq_cc3xx_rsa_private(n.p, n.len, e.p, e.len,
+                                              d.p, d.len, em, n.len,
+                                              signature, n.len);
+    if (err == CC3XX_ERR_NOT_IMPLEMENTED) {
+        return PSA_ERROR_NOT_SUPPORTED;
+    }
+    if (err != CC3XX_ERR_SUCCESS) {
+        return (err == CC3XX_ERR_FAULT_DETECTED) ? PSA_ERROR_CORRUPTION_DETECTED
+                                                 : PSA_ERROR_GENERIC_ERROR;
+    }
+
+    *signature_length = n.len;
+
+    return PSA_SUCCESS;
 }

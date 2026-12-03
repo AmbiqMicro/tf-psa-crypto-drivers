@@ -9,10 +9,10 @@
  * PSA driver entry points for RSA on the CryptoCell-312 PKA engine.
  *
  *
- * Implemented (phase 1): public-key operations.
- *   - RSASSA-PKCS1-v1_5 verify (PSA_ALG_RSA_PKCS1V15_SIGN, incl. _RAW)
- *   - RSASSA-PSS verify        (PSA_ALG_RSA_PSS, PSA_ALG_RSA_PSS_ANY_SALT)
- * Deferred to later phases: sign, encrypt, decrypt (software meanwhile).
+ * Implemented:
+ *   - RSASSA-PKCS1-v1_5 sign and verify (PSA_ALG_RSA_PKCS1V15_SIGN, incl. _RAW)
+ *   - RSASSA-PSS sign and verify        (PSA_ALG_RSA_PSS, PSA_ALG_RSA_PSS_ANY_SALT)
+ * Not implemented: encrypt, decrypt.
  *
  * Constraints: moduli up to 2048 bits (PKA operation-size cap) and hashes the
  * CC312 implements (SHA-1/224/256). Anything else returns
@@ -58,6 +58,35 @@ psa_status_t ambiq_cc3xx_rsa_verify_hash(
     psa_algorithm_t alg,
     const uint8_t *hash, size_t hash_length,
     const uint8_t *signature, size_t signature_length);
+
+/**
+ * @brief  PSA driver entry point: sign a hash with an RSA private key.
+ *
+ * Signature matches the PSA transparent-driver sign_hash entry point.
+ *
+ * @param[in]  attributes        Key attributes (type/bits).
+ * @param[in]  key_buffer        DER PKCS#1 RSAPrivateKey (n, e and d are read).
+ * @param[in]  key_buffer_size   Size of @p key_buffer in bytes.
+ * @param[in]  alg               PSA_ALG_RSA_PKCS1V15_SIGN(hash),
+ *                               PSA_ALG_RSA_PKCS1V15_SIGN_RAW, PSA_ALG_RSA_PSS(hash)
+ *                               or PSA_ALG_RSA_PSS_ANY_SALT(hash).
+ * @param[in]  hash              Message hash (or raw value for _SIGN_RAW).
+ * @param[in]  hash_length       Length of @p hash.
+ * @param[out] signature         Signature output.
+ * @param[in]  signature_size    Size of @p signature in bytes.
+ * @param[out] signature_length  Length written; the modulus size on success.
+ *
+ * @return PSA_SUCCESS,
+ *         PSA_ERROR_BUFFER_TOO_SMALL if @p signature_size is below the modulus size,
+ *         PSA_ERROR_NOT_SUPPORTED for keys or hashes the CC312 does not cover,
+ *         or another PSA error.
+ */
+psa_status_t ambiq_cc3xx_rsa_sign_hash(
+    const psa_key_attributes_t *attributes,
+    const uint8_t *key_buffer, size_t key_buffer_size,
+    psa_algorithm_t alg,
+    const uint8_t *hash, size_t hash_length,
+    uint8_t *signature, size_t signature_size, size_t *signature_length);
 
 #ifdef __cplusplus
 }

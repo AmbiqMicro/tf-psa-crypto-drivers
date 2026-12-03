@@ -275,6 +275,59 @@ static psa_status_t rsa_verify(const psa_key_attributes_t *attributes,
 }
 #endif /* PSA_WANT_KEY_TYPE_RSA_KEY_PAIR_BASIC || PSA_WANT_KEY_TYPE_RSA_PUBLIC_KEY */
 
+#if defined(PSA_WANT_KEY_TYPE_RSA_KEY_PAIR_BASIC)
+/**
+ * @brief Wrapper function around the CryptoCell-312 runtime to sign with RSA
+ *        PKCS#1 v1.5 or PSS
+ *
+ * @param[in]  attributes     Attributes of the key
+ * @param[in]  key            Buffer containing the key pair
+ * @param[in]  key_length     Size in bytes of the  key buffer
+ * @param[in]  input          Buffer containing the input
+ * @param[in]  input_length   Size in bytes of the  input
+ * @param[out] sig            Buffer containing the signature
+ * @param[in]  sig_size       Size in bytes of the  sig buffer
+ * @param[out] sig_length     Size in bytes of the signature written to  sig
+ * @param[in]  is_input_hash  Boolean indicating if input is hash
+ * @param[in]  alg            RSA algorithm
+ *
+ * @return psa_status_t
+ */
+static psa_status_t rsa_sign(const psa_key_attributes_t *attributes,
+                             const uint8_t *key, size_t key_length,
+                             const uint8_t *input, size_t input_length,
+                             uint8_t *sig, size_t sig_size, size_t *sig_length,
+                             bool is_input_hash, psa_algorithm_t alg)
+{
+    psa_status_t status;
+
+    if (is_input_hash) {
+        return ambiq_cc3xx_rsa_sign_hash(attributes, key, key_length, alg,
+                                         input, input_length,
+                                         sig, sig_size, sig_length);
+    }
+
+    const psa_algorithm_t hash_alg = PSA_ALG_SIGN_GET_HASH(alg);
+
+    if (hash_alg == 0 || hash_alg == PSA_ALG_ANY_HASH) {
+        return PSA_ERROR_INVALID_ARGUMENT;
+    }
+
+    uint8_t hash[PSA_HASH_MAX_SIZE];
+    size_t hash_length;
+
+    status = cc3xx_hash_compute(hash_alg, input, input_length,
+                                hash, sizeof(hash), &hash_length);
+    if (status != PSA_SUCCESS) {
+        return status;
+    }
+
+    return ambiq_cc3xx_rsa_sign_hash(attributes, key, key_length, alg,
+                                     hash, hash_length,
+                                     sig, sig_size, sig_length);
+}
+#endif /* PSA_WANT_KEY_TYPE_RSA_KEY_PAIR_BASIC */
+
 /** @defgroup psa_asym_sign PSA driver entry points for asymmetric sign/verify
  *
  *  Entry points for asymmetric message signing and signature verification as
@@ -333,7 +386,11 @@ psa_status_t cc3xx_sign_hash(const psa_key_attributes_t *attributes,
 #if defined(PSA_WANT_KEY_TYPE_RSA_KEY_PAIR_BASIC)
     if (PSA_KEY_TYPE_IS_RSA(key_type)) {
 
-        return PSA_ERROR_NOT_SUPPORTED;
+        return rsa_sign(attributes,
+                        key, key_length,
+                        hash, hash_length,
+                        signature, signature_size, signature_length,
+                        true, alg);
 
     } else
 #endif /* PSA_WANT_KEY_TYPE_RSA_KEY_PAIR_BASIC */
@@ -452,7 +509,11 @@ psa_status_t cc3xx_sign_message(const psa_key_attributes_t *attributes,
 #if defined(PSA_WANT_KEY_TYPE_RSA_KEY_PAIR_BASIC)
     if (PSA_KEY_TYPE_IS_RSA(key_type)) {
 
-        return PSA_ERROR_NOT_SUPPORTED;
+        return rsa_sign(attributes,
+                        key, key_length,
+                        input, input_length,
+                        signature, signature_size, signature_length,
+                        false, alg);
 
     } else
 #endif /* PSA_WANT_KEY_TYPE_RSA_KEY_PAIR_BASIC */

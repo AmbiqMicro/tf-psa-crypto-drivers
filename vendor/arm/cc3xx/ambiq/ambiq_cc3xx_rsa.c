@@ -10,6 +10,7 @@
 
 #include "cc3xx_pka.h"
 #include "cc3xx_error.h"
+#include "cc3xx_stdlib.h"
 #include "fatal_error.h"
 
 /*
@@ -131,6 +132,131 @@ out:
     /* pka_uninit() drops the whole register file and gates the engine clock,
      * so the error paths need no explicit LIFO unwind. */
     cc3xx_lowlevel_pka_uninit();
+
+    return err;
+}
+
+cc3xx_err_t
+ambiq_cc3xx_rsa_private(const uint8_t *n, size_t n_len,
+                        const uint8_t *e, size_t e_len,
+                        const uint8_t *d, size_t d_len,
+                        const uint8_t *in, size_t in_len,
+                        uint8_t *out, size_t out_len)
+{
+    uint32_t scratch[RSA_WORDS];
+    size_t buf_len;
+    cc3xx_pka_reg_id_t r_n, r_m, r_e, r_d, r_r, r_t, r_mb, r_sb, r_rinv;
+    cc3xx_err_t err = CC3XX_ERR_SUCCESS;
+
+    if ((n == NULL) || (e == NULL) || (d == NULL) || (in == NULL) ||
+        (out == NULL)) {
+        FATAL_ERR(CC3XX_ERR_INVALID_DATA);
+        return CC3XX_ERR_INVALID_DATA;
+    }
+
+    if ((n_len == 0) || (n_len > AMBIQ_CC3XX_RSA_MAX_KEY_BYTES)) {
+        return CC3XX_ERR_NOT_IMPLEMENTED;
+    }
+
+    if ((out_len != n_len) ||
+        (e_len == 0) || (e_len > n_len) ||
+        (d_len == 0) || (d_len > n_len) ||
+        (in_len == 0) || (in_len > n_len)) {
+        FATAL_ERR(CC3XX_ERR_INVALID_DATA);
+        return CC3XX_ERR_INVALID_DATA;
+    }
+
+    if ((n[n_len - 1] & 1u) == 0u) {
+        FATAL_ERR(CC3XX_ERR_INVALID_DATA);
+        return CC3XX_ERR_INVALID_DATA;
+    }
+
+    if (cc3xx_lowlevel_pka_is_initialized()) {
+        FATAL_ERR(CC3XX_ERR_ENGINE_IN_USE);
+        return CC3XX_ERR_ENGINE_IN_USE;
+    }
+
+    buf_len = (n_len + sizeof(uint32_t) - 1) & ~(sizeof(uint32_t) - 1);
+
+    cc3xx_lowlevel_pka_init(buf_len);
+
+    r_n = cc3xx_lowlevel_pka_allocate_reg();
+    be_load(scratch, buf_len, n, n_len);
+    cc3xx_lowlevel_pka_write_reg_swap_endian(r_n, scratch, buf_len);
+    cc3xx_lowlevel_pka_set_modulus(r_n, true, 0);
+
+    /* Every register is allocated up front so that the exit path can clear
+     * all of them; pka_uninit() does not wipe the PKA SRAM. */
+    r_m = cc3xx_lowlevel_pka_allocate_reg();
+    r_e = cc3xx_lowlevel_pka_allocate_reg();
+    r_d = cc3xx_lowlevel_pka_allocate_reg();
+    r_r = cc3xx_lowlevel_pka_allocate_reg();
+    r_t = cc3xx_lowlevel_pka_allocate_reg();
+    r_mb = cc3xx_lowlevel_pka_allocate_reg();
+    r_sb = cc3xx_lowlevel_pka_allocate_reg();
+    r_rinv = cc3xx_lowlevel_pka_allocate_reg();
+
+    be_load(scratch, buf_len, in, in_len);
+    cc3xx_lowlevel_pka_write_reg_swap_endian(r_m, scratch, buf_len);
+    if (!cc3xx_lowlevel_pka_less_than(r_m, CC3XX_PKA_REG_N) ||
+        cc3xx_lowlevel_pka_are_equal_si(r_m, 0)) {
+        FATAL_ERR(CC3XX_ERR_INVALID_DATA);
+        err = CC3XX_ERR_INVALID_DATA;
+        goto out;
+    }
+
+    be_load(scratch, buf_len, e, e_len);
+    cc3xx_lowlevel_pka_write_reg_swap_endian(r_e, scratch, buf_len);
+    if (!cc3xx_lowlevel_pka_less_than(r_e, CC3XX_PKA_REG_N)) {
+        FATAL_ERR(CC3XX_ERR_INVALID_DATA);
+        err = CC3XX_ERR_INVALID_DATA;
+        goto out;
+    }
+
+    be_load(scratch, buf_len, d, d_len);
+    cc3xx_lowlevel_pka_write_reg_swap_endian(r_d, scratch, buf_len);
+    cc3xx_secure_erase_buffer(scratch, RSA_WORDS);
+    if (!cc3xx_lowlevel_pka_less_than(r_d, CC3XX_PKA_REG_N)) {
+        FATAL_ERR(CC3XX_ERR_INVALID_DATA);
+        err = CC3XX_ERR_INVALID_DATA;
+        goto out;
+    }
+
+    /* Blinding factor r in [1, n-1]. */
+    do {
+        err = cc3xx_lowlevel_pka_set_to_random_within_modulus(r_r);
+        if (err != CC3XX_ERR_SUCCESS) {
+            goto out;
+        }
+    } while (cc3xx_lowlevel_pka_are_equal_si(r_r, 0));
+
+    /* mb = m * r^e mod n, sb = mb^d mod n, s = sb * r^-1 mod n. */
+    cc3xx_lowlevel_pka_mod_exp(r_r, r_e, r_t);
+    cc3xx_lowlevel_pka_mod_mul(r_m, r_t, r_mb);
+    cc3xx_lowlevel_pka_mod_exp(r_mb, r_d, r_sb);
+    cc3xx_lowlevel_pka_mod_inv(r_r, r_rinv);
+    cc3xx_lowlevel_pka_mod_mul(r_sb, r_rinv, r_t);
+
+    /* Release the result only if s^e mod n gives back m. */
+    cc3xx_lowlevel_pka_mod_exp(r_t, r_e, r_mb);
+    if (!cc3xx_lowlevel_pka_are_equal(r_mb, r_m)) {
+        FATAL_ERR(CC3XX_ERR_FAULT_DETECTED);
+        err = CC3XX_ERR_FAULT_DETECTED;
+        goto out;
+    }
+
+    cc3xx_lowlevel_pka_read_reg_swap_endian(r_t, scratch, buf_len);
+    memcpy(out, (const uint8_t *)scratch + (buf_len - n_len), n_len);
+
+out:
+    cc3xx_lowlevel_pka_clear(r_d);
+    cc3xx_lowlevel_pka_clear(r_r);
+    cc3xx_lowlevel_pka_clear(r_rinv);
+    cc3xx_lowlevel_pka_clear(r_mb);
+    cc3xx_lowlevel_pka_clear(r_sb);
+    cc3xx_lowlevel_pka_clear(r_t);
+    cc3xx_lowlevel_pka_uninit();
+    cc3xx_secure_erase_buffer(scratch, RSA_WORDS);
 
     return err;
 }
