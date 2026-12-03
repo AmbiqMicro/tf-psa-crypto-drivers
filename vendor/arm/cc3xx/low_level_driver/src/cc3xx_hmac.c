@@ -14,6 +14,20 @@
 #define IPAD_PATTERN (0x36363636UL)
 #define OPAD_PATTERN (0x5c5c5c5cUL)
 
+static void copy_short_key(uint32_t *dst, const uint8_t *key, size_t key_size)
+{
+    const size_t words = key_size / sizeof(uint32_t);
+    const size_t tail = key_size % sizeof(uint32_t);
+
+    if (words) {
+        cc3xx_dpa_hardened_word_copy(dst, (const uint32_t *)key, words);
+    }
+
+    if (tail) {
+        memcpy((uint8_t *)&dst[words], &key[words * sizeof(uint32_t)], tail);
+    }
+}
+
 cc3xx_err_t cc3xx_lowlevel_hmac_compute(
     size_t tag_len,
     const uint8_t *key,
@@ -49,8 +63,7 @@ cc3xx_err_t cc3xx_lowlevel_hmac_compute(
 
         cc3xx_lowlevel_hash_finish(block, CC3XX_HASH_LENGTH(alg));
     } else if (key_size) {
-        assert((key_size & 0b11) == 0);
-        cc3xx_dpa_hardened_word_copy(block, (uint32_t *)key, key_size / sizeof(uint32_t));
+        copy_short_key(block, key, key_size);
     }
 
     /* H(K ^ ipad) */
@@ -137,8 +150,7 @@ cc3xx_err_t cc3xx_lowlevel_hmac_set_key(
 
         cc3xx_lowlevel_hash_finish(state->key, CC3XX_HASH_LENGTH(alg));
     } else if (key_size) {
-        assert((key_size & 0b11) == 0);
-        cc3xx_dpa_hardened_word_copy(state->key, (uint32_t *)key, key_size / sizeof(uint32_t));
+        copy_short_key(state->key, key, key_size);
     }
 
     /* H(K ^ ipad) */
