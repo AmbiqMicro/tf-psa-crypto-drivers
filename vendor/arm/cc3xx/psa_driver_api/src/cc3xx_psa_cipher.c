@@ -42,10 +42,11 @@ static void xts_next_tweak(uint8_t *tweak)
     tweak[0] ^= (uint8_t)(0x87U & (0U - carry));
 }
 
-static psa_status_t xts_ecb_block(const uint8_t *key, cc3xx_aes_direction_t direction,
+static psa_status_t xts_ecb_block(const uint8_t *key, size_t key_size,
+                                 cc3xx_aes_direction_t direction,
                                   const uint8_t *input, uint8_t *output, const uint8_t *tweak)
 {
-    uint32_t aligned_key[AES_BLOCK_SIZE / sizeof(uint32_t)];
+    uint32_t aligned_key[32 / sizeof(uint32_t)] = {0};
     /* Keep the DMA destination on its own Apollo cache line. */
     _Alignas(32) uint32_t dma_block[32 / sizeof(uint32_t)];
     uint8_t *block = (uint8_t *)dma_block;
@@ -53,13 +54,14 @@ static psa_status_t xts_ecb_block(const uint8_t *key, cc3xx_aes_direction_t dire
     cc3xx_err_t err;
     psa_status_t status;
 
-    memcpy(aligned_key, key, sizeof(aligned_key));
+    memcpy(aligned_key, key, key_size);
     for (size_t i = 0; i < AES_BLOCK_SIZE; i++) {
         block[i] = input[i] ^ (tweak == NULL ? 0U : tweak[i]);
     }
 
     err = cc3xx_lowlevel_aes_init(direction, CC3XX_AES_MODE_ECB, CC3XX_AES_KEY_ID_USER_KEY,
-                                 aligned_key, CC3XX_AES_KEYSIZE_128, NULL, 0);
+                                 aligned_key, key_size == 16 ? CC3XX_AES_KEYSIZE_128 :
+                                                               CC3XX_AES_KEYSIZE_256, NULL, 0);
     if (err == CC3XX_ERR_SUCCESS) {
         cc3xx_lowlevel_aes_set_output_buffer(block, sizeof(dma_block));
         err = cc3xx_lowlevel_aes_update(block, AES_BLOCK_SIZE);
@@ -104,7 +106,9 @@ static psa_status_t xts_crypt(const uint8_t *key, size_t key_size, const uint8_t
     size_t offset = 0;
     psa_status_t status;
 
-    if (key_size != 2 * AES_BLOCK_SIZE) {
+    const size_t half_key_size = key_size / 2;
+
+    if (key_size != 32 && key_size != 64) {
         return PSA_ERROR_NOT_SUPPORTED;
     }
     if (iv_length != AES_BLOCK_SIZE || input_length < AES_BLOCK_SIZE ||
@@ -115,16 +119,16 @@ static psa_status_t xts_crypt(const uint8_t *key, size_t key_size, const uint8_t
         return PSA_ERROR_BUFFER_TOO_SMALL;
     }
 
-    for (size_t i = 0; i < AES_BLOCK_SIZE; i++) {
-        key_difference |= key[i] ^ key[AES_BLOCK_SIZE + i];
+    for (size_t i = 0; i < half_key_size; i++) {
+        key_difference |= key[i] ^ key[half_key_size + i];
     }
     if (key_difference == 0) {
         return PSA_ERROR_INVALID_ARGUMENT;
     }
 
-    status = xts_ecb_block(key + AES_BLOCK_SIZE, CC3XX_AES_DIRECTION_ENCRYPT, iv, tweak, NULL);
+    status = xts_ecb_block(key + half_key_size, half_key_size, CC3XX_AES_DIRECTION_ENCRYPT, iv, tweak, NULL);
     while (status == PSA_SUCCESS && offset < prefix) {
-        status = xts_ecb_block(key, direction, input + offset, output + offset, tweak);
+        status = xts_ecb_block(key, half_key_size, direction, input + offset, output + offset, tweak);
         xts_next_tweak(tweak);
         offset += AES_BLOCK_SIZE;
     }
@@ -132,13 +136,13 @@ static psa_status_t xts_crypt(const uint8_t *key, size_t key_size, const uint8_t
     if (status == PSA_SUCCESS && partial != 0) {
         memcpy(next_tweak, tweak, AES_BLOCK_SIZE);
         xts_next_tweak(next_tweak);
-        status = xts_ecb_block(key, direction, input + offset, stolen,
+        status = xts_ecb_block(key, half_key_size, direction, input + offset, stolen,
                                encrypt ? tweak : next_tweak);
         if (status == PSA_SUCCESS) {
             /* Read the partial input before writing any output for in-place use. */
             memcpy(last, input + full_bytes, partial);
             memcpy(last + partial, stolen + partial, AES_BLOCK_SIZE - partial);
-            status = xts_ecb_block(key, direction, last, output + offset,
+            status = xts_ecb_block(key, half_key_size, direction, last, output + offset,
                                    encrypt ? next_tweak : tweak);
             if (status == PSA_SUCCESS) {
                 memcpy(output + full_bytes, stolen, partial);
