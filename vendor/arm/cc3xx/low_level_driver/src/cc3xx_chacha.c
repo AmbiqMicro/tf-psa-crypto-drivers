@@ -113,6 +113,8 @@ cc3xx_err_t cc3xx_lowlevel_chacha20_init(
     const uint32_t *iv, size_t iv_len)
 {
 #if defined(CC3XX_CONFIG_CHACHA_POLY1305_ENABLE)
+    /* Keep the DMA destination on cache lines separate from the stack frame. */
+    _Alignas(CC3XX_CHACHA_BLOCK_SIZE)
     uint32_t poly_key[CC3XX_CHACHA_BLOCK_SIZE / sizeof(uint32_t)] = {0};
 
     if (mode == CC3XX_CHACHA_MODE_CHACHA_POLY1305) {
