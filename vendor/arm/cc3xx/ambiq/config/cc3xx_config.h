@@ -41,6 +41,9 @@
 /* Whether the AES ECB support is enabled */
 #define CC3XX_CONFIG_AES_ECB_ENABLE
 
+/* Apollo XTS mode uses the CC312 ECB engine. */
+#define CC3XX_CONFIG_AES_XTS_ENABLE
+
 /* Whether the AES CBC support is enabled */
 #define CC3XX_CONFIG_AES_CBC_ENABLE
 
