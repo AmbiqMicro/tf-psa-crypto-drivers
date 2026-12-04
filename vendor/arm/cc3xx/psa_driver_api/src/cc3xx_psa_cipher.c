@@ -26,6 +26,135 @@
  */
 #include "tf-psa-crypto/build_info.h"
 
+#if defined(PSA_WANT_ALG_XTS) && defined(PSA_WANT_KEY_TYPE_AES)
+#define XTS_MAX_DATA_UNIT_SIZE (AES_BLOCK_SIZE * (1UL << 20))
+
+static void xts_next_tweak(uint8_t *tweak)
+{
+    uint8_t carry = 0;
+
+    for (size_t i = 0; i < AES_BLOCK_SIZE; i++) {
+        uint8_t next = tweak[i] >> 7;
+
+        tweak[i] = (uint8_t)((tweak[i] << 1) | carry);
+        carry = next;
+    }
+    tweak[0] ^= (uint8_t)(0x87U & (0U - carry));
+}
+
+static psa_status_t xts_ecb_block(const uint8_t *key, cc3xx_aes_direction_t direction,
+                                  const uint8_t *input, uint8_t *output, const uint8_t *tweak)
+{
+    uint32_t aligned_key[AES_BLOCK_SIZE / sizeof(uint32_t)];
+    /* Keep the DMA destination on its own cache line on Apollo. */
+    _Alignas(32) uint32_t dma_block[32 / sizeof(uint32_t)];
+    uint8_t *block = (uint8_t *)dma_block;
+    size_t produced = 0;
+    cc3xx_err_t err;
+    psa_status_t status;
+
+    memcpy(aligned_key, key, sizeof(aligned_key));
+    for (size_t i = 0; i < AES_BLOCK_SIZE; i++) {
+        block[i] = input[i] ^ (tweak == NULL ? 0U : tweak[i]);
+    }
+
+    err = cc3xx_lowlevel_aes_init(direction, CC3XX_AES_MODE_ECB, CC3XX_AES_KEY_ID_USER_KEY,
+                                 aligned_key, CC3XX_AES_KEYSIZE_128, NULL, 0);
+    if (err == CC3XX_ERR_SUCCESS) {
+        cc3xx_lowlevel_aes_set_output_buffer(block, sizeof(dma_block));
+        err = cc3xx_lowlevel_aes_update(block, AES_BLOCK_SIZE);
+        if (err == CC3XX_ERR_SUCCESS) {
+            err = cc3xx_lowlevel_aes_finish(NULL, &produced);
+        }
+        cc3xx_lowlevel_aes_uninit();
+    }
+
+    status = cc3xx_to_psa_err(err);
+    if (status == PSA_SUCCESS && produced != AES_BLOCK_SIZE) {
+        status = PSA_ERROR_HARDWARE_FAILURE;
+    }
+    if (status == PSA_SUCCESS) {
+        for (size_t i = 0; i < AES_BLOCK_SIZE; i++) {
+            output[i] = block[i] ^ (tweak == NULL ? 0U : tweak[i]);
+        }
+    }
+
+    cc3xx_secure_erase_buffer(dma_block, sizeof(dma_block) / sizeof(uint32_t));
+    cc3xx_secure_erase_buffer(aligned_key, sizeof(aligned_key) / sizeof(uint32_t));
+    return status;
+}
+
+static psa_status_t xts_crypt(const uint8_t *key, size_t key_size, const uint8_t *iv,
+                              size_t iv_length, const uint8_t *input, size_t input_length,
+                              uint8_t *output, size_t output_size, size_t *output_length,
+                              psa_encrypt_or_decrypt_t dir)
+{
+    uint32_t work[4 * AES_BLOCK_SIZE / sizeof(uint32_t)];
+    uint8_t *tweak = (uint8_t *)work;
+    uint8_t *next_tweak = tweak + AES_BLOCK_SIZE;
+    uint8_t *stolen = next_tweak + AES_BLOCK_SIZE;
+    uint8_t *last = stolen + AES_BLOCK_SIZE;
+    uint8_t key_difference = 0;
+    const bool encrypt = dir == PSA_CRYPTO_DRIVER_ENCRYPT;
+    const cc3xx_aes_direction_t direction =
+        encrypt ? CC3XX_AES_DIRECTION_ENCRYPT : CC3XX_AES_DIRECTION_DECRYPT;
+    const size_t partial = input_length % AES_BLOCK_SIZE;
+    const size_t full_bytes = input_length - partial;
+    const size_t prefix = partial == 0 ? full_bytes : full_bytes - AES_BLOCK_SIZE;
+    size_t offset = 0;
+    psa_status_t status;
+
+    if (key_size != 2 * AES_BLOCK_SIZE) {
+        return PSA_ERROR_NOT_SUPPORTED;
+    }
+    if (iv_length != AES_BLOCK_SIZE || input_length < AES_BLOCK_SIZE ||
+        input_length > XTS_MAX_DATA_UNIT_SIZE) {
+        return PSA_ERROR_INVALID_ARGUMENT;
+    }
+    if (output_size < input_length) {
+        return PSA_ERROR_BUFFER_TOO_SMALL;
+    }
+
+    for (size_t i = 0; i < AES_BLOCK_SIZE; i++) {
+        key_difference |= key[i] ^ key[AES_BLOCK_SIZE + i];
+    }
+    if (key_difference == 0) {
+        return PSA_ERROR_INVALID_ARGUMENT;
+    }
+
+    status = xts_ecb_block(key + AES_BLOCK_SIZE, CC3XX_AES_DIRECTION_ENCRYPT, iv, tweak, NULL);
+    while (status == PSA_SUCCESS && offset < prefix) {
+        status = xts_ecb_block(key, direction, input + offset, output + offset, tweak);
+        xts_next_tweak(tweak);
+        offset += AES_BLOCK_SIZE;
+    }
+
+    if (status == PSA_SUCCESS && partial != 0) {
+        memcpy(next_tweak, tweak, AES_BLOCK_SIZE);
+        xts_next_tweak(next_tweak);
+        status = xts_ecb_block(key, direction, input + offset, stolen,
+                               encrypt ? tweak : next_tweak);
+        if (status == PSA_SUCCESS) {
+            /* Read the partial input before writing any output for in-place use. */
+            memcpy(last, input + full_bytes, partial);
+            memcpy(last + partial, stolen + partial, AES_BLOCK_SIZE - partial);
+            status = xts_ecb_block(key, direction, last, output + offset,
+                                   encrypt ? next_tweak : tweak);
+            if (status == PSA_SUCCESS) {
+                memcpy(output + full_bytes, stolen, partial);
+            }
+        }
+    }
+
+    cc3xx_secure_erase_buffer(work, sizeof(work) / sizeof(uint32_t));
+    if (status == PSA_SUCCESS) {
+        *output_length = input_length;
+    }
+    return status;
+}
+#endif /* PSA_WANT_ALG_XTS && PSA_WANT_KEY_TYPE_AES */
+
+
 #if defined(PSA_WANT_ALG_CBC_PKCS7)
 
 #if defined(CC3XX_CONFIG_CBC_PKCS7_DECRYPT_ARBITRARY_LENGTHS)
@@ -245,6 +374,13 @@ out_chacha20:
     {
         cc3xx_aes_keysize_t key_size;
         cc3xx_aes_mode_t mode;
+
+#if defined(PSA_WANT_ALG_XTS)
+        if (alg == PSA_ALG_XTS) {
+            return xts_crypt(key_buffer, key_buffer_size, iv, iv_length, input, input_length,
+                             output, output_size, output_length, dir);
+        }
+#endif
 
         switch (key_buffer_size) {
         case 16:
